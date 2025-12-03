@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Test Emociones en Tiempo Real</title>
+    <style>
+      body {
+        background: #111827;
+        color: #e5e7eb;
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
+          sans-serif;
+        padding: 20px;
+      }
+      .card {
+        max-width: 900px;
+        margin: 0 auto;
+        background: #1f2937;
+        border: 1px solid #374151;
+        border-radius: 12px;
+        padding: 20px;
+        box-shadow: 0 10px 15px rgba(0, 0, 0, 0.4);
+      }
+      h1 {
+        color: #2dd4bf;
+        margin-bottom: 10px;
+      }
+      button {
+        padding: 10px 16px;
+        margin-right: 10px;
+        border-radius: 8px;
+        border: none;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      #startBtn {
+        background: #0d9488;
+        color: white;
+      }
+      #startBtn:disabled {
+        background: #4b5563;
+        cursor: not-allowed;
+      }
+      #stopBtn {
+        background: #b91c1c;
+        color: white;
+      }
+      #stopBtn:disabled {
+        background: #4b5563;
+        cursor: not-allowed;
+      }
+      #videoContainer {
+        margin-top: 20px;
+        border: 2px solid #4b5563;
+        border-radius: 12px;
+        overflow: hidden;
+        background: #030712;
+        max-width: 640px;
+        aspect-ratio: 16/9;
+      }
+      video {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+      }
+      #status {
+        margin-top: 10px;
+        font-size: 0.9rem;
+        color: #9ca3af;
+      }
+      #emotionBox {
+        margin-top: 20px;
+        padding: 12px;
+        border-radius: 10px;
+        background: #111827;
+        border: 1px solid #374151;
+      }
+      #emotionValue {
+        font-size: 1.8rem;
+        font-weight: 700;
+        text-transform: capitalize;
+        color: #2dd4bf;
+      }
+      #probabilities {
+        margin-top: 8px;
+        font-size: 0.9rem;
+      }
+      .probRow {
+        display: flex;
+        justify-content: space-between;
+        margin-bottom: 2px;
+      }
+      .label {
+        text-transform: capitalize;
+      }
+      .error {
+        margin-top: 10px;
+        padding: 8px;
+        border-radius: 8px;
+        background: #7f1d1d;
+        color: #fecaca;
+        font-size: 0.85rem;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <h1>Test WebSocket – Detección de Emociones</h1>
+      <p>
+        Este test usa tu cámara, envía frames al backend por WebSocket
+        (<code>/ws/emotion</code>) y muestra la emoción detectada en vivo.
+      </p>
+
+      <div>
+        <button id="startBtn">Iniciar cámara y WS</button>
+        <button id="stopBtn" disabled>Detener</button>
+      </div>
+
+      <div id="status">Estado: inactivo</div>
+      <div id="errorBox" class="error" style="display: none"></div>
+
+      <div id="videoContainer">
+        <video id="video" autoplay playsinline muted></video>
+      </div>
+
+      <!-- Canvas oculto, solo para generar las imágenes -->
+      <canvas id="canvas" style="display: none"></canvas>
+
+      <div id="emotionBox">
+        <div>Emoción detectada:</div>
+        <div id="emotionValue">—</div>
+        <div id="probabilities"></div>
+      </div>
+    </div>
+
+    <script>
+      const WS_URL = "ws://localhost:8000/ws/emotion"; // cambia si tu backend usa otra URL
+
+      const startBtn = document.getElementById("startBtn");
+      const stopBtn = document.getElementById("stopBtn");
+      const statusEl = document.getElementById("status");
+      const errorBox = document.getElementById("errorBox");
+      const video = document.getElementById("video");
+      const canvas = document.getElementById("canvas");
+      const emotionValue = document.getElementById("emotionValue");
+      const probabilitiesEl = document.getElementById("probabilities");
+
+      let stream = null;
+      let ws = null;
+      let intervalId = null;
+
+      function setStatus(text) {
+        statusEl.textContent = "Estado: " + text;
+      }
+
+      function setError(text) {
+        if (!text) {
+          errorBox.style.display = "none";
+          errorBox.textContent = "";
+        } else {
+          errorBox.style.display = "block";
+          errorBox.textContent = text;
+        }
+      }
+
+      async function start() {
+        setError(null);
+        setStatus("iniciando cámara...");
+        startBtn.disabled = true;
+        stopBtn.disabled = false;
+
+        try {
+          // 1) Pedir cámara
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: true,
+            audio: false,
+          });
+          video.srcObject = stream;
+
+          // 2) Conectar WebSocket
+          ws = new WebSocket(WS_URL);
+
+          ws.onopen = () => {
+            console.log("WebSocket conectado");
+            setStatus("cámara y WebSocket activos");
+            // Enviar un frame cada 500ms
+            intervalId = window.setInterval(sendFrame, 500);
+          };
+
+          ws.onmessage = (event) => {
+            try {
+              const data = JSON.parse(event.data);
+
+              if (data.error) {
+                console.warn("Error desde el servidor:", data.error);
+                setError(data.error);
+                return;
+              }
+
+              if (data.emotion) {
+                emotionValue.textContent = data.emotion;
+              }
+
+              if (data.probabilities) {
+                // Limpiar y volver a pintar probabilidades
+                probabilitiesEl.innerHTML = "";
+                Object.entries(data.probabilities).forEach(([label, prob]) => {
+                  const row = document.createElement("div");
+                  row.className = "probRow";
+                  const left = document.createElement("span");
+                  left.className = "label";
+                  left.textContent = label;
+                  const right = document.createElement("span");
+                  right.textContent = (prob * 100).toFixed(1) + "%";
+                  row.appendChild(left);
+                  row.appendChild(right);
+                  probabilitiesEl.appendChild(row);
+                });
+              }
+            } catch (err) {
+              console.error("Error parseando JSON:", err);
+            }
+          };
+
+          ws.onerror = (event) => {
+            console.error("Error WS:", event);
+            setError("Error en la conexión WebSocket.");
+            setStatus("error en WebSocket");
+          };
+
+          ws.onclose = () => {
+            console.log("WebSocket cerrado");
+            setStatus("desconectado");
+            if (intervalId) {
+              clearInterval(intervalId);
+              intervalId = null;
+            }
+          };
+        } catch (err) {
+          console.error("Error iniciando cámara o WebSocket:", err);
+          setError("No se pudo iniciar la cámara o WebSocket: " + err.message);
+          setStatus("error");
+          startBtn.disabled = false;
+          stopBtn.disabled = true;
+        }
+      }
+
+      function stop() {
+        // Detener interval de frames
+        if (intervalId) {
+          clearInterval(intervalId);
+          intervalId = null;
+        }
+
+        // Cerrar WS
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.close();
+        }
+
+        // Detener cámara
+        if (stream) {
+          stream.getTracks().forEach((track) => track.stop());
+          stream = null;
+        }
+
+        setStatus("inactivo");
+        startBtn.disabled = false;
+        stopBtn.disabled = true;
+      }
+
+      function sendFrame() {
+        if (!video || !canvas || !ws || ws.readyState !== WebSocket.OPEN) {
+          return;
+        }
+        if (video.videoWidth === 0 || video.videoHeight === 0) {
+          return;
+        }
+
+        const w = video.videoWidth;
+        const h = video.videoHeight;
+
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return;
+
+        // Reducimos tamaño para no mandar tanto dato
+        canvas.width = w / 2;
+        canvas.height = h / 2;
+
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+        canvas.toBlob(
+          (blob) => {
+            if (blob && ws && ws.readyState === WebSocket.OPEN) {
+              ws.send(blob);
+            }
+          },
+          "image/jpeg",
+          0.5
+        );
+      }
+
+      startBtn.addEventListener("click", start);
+      stopBtn.addEventListener("click", stop);
+
+      // Por si cierras la pestaña, limpiar
+      window.addEventListener("beforeunload", stop);
+    </script>
+  </body>
+</html>

@@ -1,0 +1,16 @@
+__pycache__
+*.pyc
+*.pt
+*.pth
+
+# Evitar checkpoints pesados
+models/facial_emotions_image_detection/checkpoint-*
+models/facial_emotions_image_detection/**/*.pt
+models/facial_emotions_image_detection/**/optimizer.pt
+models/facial_emotions_image_detection/**/scheduler.pt
+
+# Evitar archivos de HF si los copiaste
+**/.cache
+**/snapshots
+**/refs
+**/blobs
